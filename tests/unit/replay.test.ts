@@ -71,6 +71,26 @@ describe("payloadShell", () => {
     assert.equal(payloadShell([{ role: "user" }]), undefined);
     assert.equal(payloadShell(null), undefined);
   });
+
+  it("does not capture live provider objects such as AbortSignal", () => {
+    const controller = new AbortController();
+    const shell = payloadShell({
+      contents: [{ role: "user" }],
+      config: {
+        abortSignal: controller.signal,
+        automaticContinuation: false,
+        fetching: () => undefined,
+        nested: { signal: controller.signal, keep: 1 },
+      },
+    });
+    assert.deepEqual(shell?.fields.config, {
+      automaticContinuation: false,
+      nested: { keep: 1 },
+    });
+    assert.equal("abortSignal" in (shell!.fields.config as object), false);
+    assert.equal("contents" in shell!.fields, false);
+    assert.equal(shell?.messageCount, 1);
+  });
 });
 
 describe("replayableFields", () => {
@@ -152,6 +172,26 @@ describe("mergeReplayPayload", () => {
     // Without a cap the adapter's own value stays untouched.
     const untouched = mergeReplayPayload({ messages: [], max_tokens: 1 }, replay, undefined) as Record<string, unknown>;
     assert.equal(untouched.max_tokens, 1);
+  });
+
+  it("keeps the live abort signal when replaying a Google-shaped payload", () => {
+    const controller = new AbortController();
+    const googleReplay = replayableFields(payloadShell({
+      contents: ["stale"],
+      config: { thinkingConfig: { thinkingLevel: "HIGH" } },
+    })!);
+    const built = {
+      contents: ["ours"],
+      config: { abortSignal: controller.signal, automaticContinuation: false },
+    };
+    const merged = mergeReplayPayload(built, googleReplay, 1024) as {
+      contents: string[];
+      config: { abortSignal: AbortSignal; thinkingConfig: unknown };
+    };
+    assert.deepEqual(merged.contents, ["ours"]);
+    assert.equal(merged.config.abortSignal, controller.signal);
+    assert.deepEqual(merged.config.thinkingConfig, { thinkingLevel: "HIGH" });
+    assert.deepEqual(built.config.abortSignal, controller.signal, "the built payload is not mutated");
   });
 
   it("returns the built payload when there is nothing to replay", () => {

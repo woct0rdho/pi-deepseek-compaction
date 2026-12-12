@@ -202,7 +202,7 @@ export default function piDeepseekCompaction(pi: ExtensionAPI, options: PrefixCo
       const lists = computeFileLists(ops);
       // Paths are recorded from tool-call arguments, so files that were deleted
       // or moved since are still listed. A loaded file-list filter answers which
-      // paths exist; without one the lists stay exactly as Pi builds them.
+      // paths exist. Without one the lists stay exactly as Pi builds them.
       const filtered = config.fileLists && config.filterMissingFiles
         ? await fileFilter.filter(pi.events, ctx.cwd, lists, { signal: event.signal })
         : { lists, dropped: [] as string[] };

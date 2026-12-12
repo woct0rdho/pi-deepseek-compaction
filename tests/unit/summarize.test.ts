@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AssistantMessage, Model, Usage } from "@earendil-works/pi-ai";
+import { payloadShell, replayableFields } from "../../src/replay.ts";
 import {
   SummarizeError,
   assertSummaryShrinks,
@@ -147,6 +148,40 @@ describe("runSummarizeCall", () => {
     const built = { messages: ["ours"], max_tokens: 8, model: "m" };
     const merged = (calls[0]?.options.onPayload as (payload: unknown) => unknown)(built) as Record<string, unknown>;
     assert.deepEqual(merged, built);
+  });
+
+  it("keeps the live Google abort signal through the replay callback", async () => {
+    const controller = new AbortController();
+    const replay = replayableFields(payloadShell({
+      messages: ["stale"],
+      config: { thinkingConfig: { thinkingLevel: "HIGH" } },
+    })!);
+    let seen: Record<string, unknown> | undefined;
+    const complete = (async (_model: unknown, _context: unknown, options: Record<string, unknown>) => {
+      const built = {
+        messages: ["ours"],
+        config: { abortSignal: controller.signal, automaticContinuation: false },
+      };
+      seen = (options.onPayload as (payload: unknown) => unknown)(built) as Record<string, unknown>;
+      return assistant({});
+    }) as unknown as CompleteFunction;
+
+    await runSummarizeCall(
+      {
+        model,
+        context: { messages: [] },
+        maxTokens: 100,
+        reasoning: undefined,
+        cacheRetention: "none",
+        sessionId: "session-1",
+        replay,
+        signal: controller.signal,
+      },
+      complete,
+    );
+    const config = seen?.config as { abortSignal: AbortSignal; thinkingConfig: unknown };
+    assert.equal(config.abortSignal, controller.signal);
+    assert.deepEqual(config.thinkingConfig, { thinkingLevel: "HIGH" });
   });
 
   it("omits reasoning when the call runs without thinking", async () => {
