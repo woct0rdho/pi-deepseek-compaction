@@ -13,7 +13,7 @@ import {
   extractFileOpsFromMessages,
   formatFileOperations,
 } from "../src/fileops.ts";
-import { COMPACTION_INSTRUCTION, buildInstructionMessage, framedSummaryText } from "../src/instruction.ts";
+import { buildInstructionMessage, framedSummaryText } from "../src/instruction.ts";
 import { formatRatio } from "../src/status.ts";
 
 const root = mkdtempSync(join(tmpdir(), "dsk-compaction-smoke-"));
@@ -27,19 +27,6 @@ try {
   assert.equal(config.notify, "off");
   assert.equal(config.fileLists, true);
   assert.equal(config.dryRun, false);
-
-  for (const section of [
-    "## Primary Request and Intent",
-    "## Key Technical Concepts",
-    "## Files and Code",
-    "## Errors and Fixes",
-    "## Pending Jobs",
-    "## Current Work",
-    "## Next Step",
-    "## Critical Context",
-  ]) {
-    assert.ok(COMPACTION_INSTRUCTION.includes(section), `instruction carries ${section}`);
-  }
 
   const plain = buildInstructionMessage();
   assert.equal(plain.role, "user");

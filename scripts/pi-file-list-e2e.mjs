@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPACTION_INSTRUCTION } from "../src/instruction.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const deepseekExtension = join(repoRoot, "src", "index.ts");
@@ -83,8 +84,9 @@ function toolCallSse(paths) {
 }
 
 // Pi's default summarizer and pi-deepseek-compaction's instruction, respectively.
+const summarizeMarker = JSON.stringify(COMPACTION_INSTRUCTION.split("\n")[0]).slice(1, -1);
 function isSummarize(body) {
-  return body.includes("compaction engine") || body.includes("context summarization assistant");
+  return body.includes(summarizeMarker) || body.includes("context summarization assistant");
 }
 
 const server = createServer((request, response) => {

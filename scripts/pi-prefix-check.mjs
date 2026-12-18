@@ -15,8 +15,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { COMPACTION_INSTRUCTION } from "../src/instruction.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const summarizeMarker = JSON.stringify(COMPACTION_INSTRUCTION.split("\n")[0]).slice(1, -1);
 const work = mkdtempSync(join(tmpdir(), "pi-deepseek-compaction-e2e-"));
 const requests = [];
 let failures = 0;
@@ -60,7 +62,7 @@ const server = createServer((request, response) => {
   request.on("end", () => {
     const payload = JSON.parse(body);
     requests.push(payload);
-    const isSummarize = body.includes("compaction engine");
+    const isSummarize = body.includes(summarizeMarker);
     response.writeHead(200, { "content-type": "text/event-stream" });
     response.end(sse(isSummarize ? SHORT : LONG));
   });
@@ -75,7 +77,7 @@ const shape = payload => Object.fromEntries(
 );
 const isSummarize = payload => {
   const messages = payload.messages ?? [];
-  return messages.length > 0 && JSON.stringify(messages.at(-1)).includes("compaction engine");
+  return messages.length > 0 && JSON.stringify(messages.at(-1)).includes(summarizeMarker);
 };
 
 function check() {

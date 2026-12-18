@@ -91,7 +91,7 @@ A read-only `context_with_system` handler fingerprints every message a real requ
 
 ## The instruction
 
-`INSTRUCTION_VERSION` is recorded with every compaction so a stored summary can be traced to the prompt that produced it. `event.customInstructions` from `/compact <text>` is appended as an `Additional focus:` paragraph.
+`INSTRUCTION_VERSION` is recorded with every compaction so a stored summary can be traced to the prompt that produced it. Version 2 follows DSH's simplified checkpoint handoff instruction, adapted to Pi's `<summary>` framing and appended file-list blocks. `event.customInstructions` from `/compact <text>` is appended as an `Additional focus:` paragraph.
 
 `toolChoice` is never set by the extension. The request shape comes from the captured payload, and the instruction forbids tool use, so a returned tool call fails validation.
 
@@ -297,7 +297,7 @@ Cost rule: the default test run is entirely offline. Only the live measurement c
 - The extension requires Pi 1.3 host APIs and has no fallback for older versions. Loading it on one fails visibly rather than silently replaying a different prefix.
 - Providers without mid-conversation system messages (DeepSeek) collapse prompt and tool patches into the leading system message, so a prompt or tool change still invalidates the next normal turn's cache. The replay remains exact. The loss is inherent to the provider.
 - A `before_agent_start` handler can force a per-turn system prompt that is deliberately not recorded in the transcript. A compaction at the end of such a turn replays the recorded prompt and misses that one turn's cache.
-- Split turns produce one summary spanning the whole prefix rather than Pi's two-call history-plus-prefix merge. The instruction's `Current Work` and `Next Step` sections carry that role.
+- Split turns produce one summary spanning the whole prefix rather than Pi's two-call history-plus-prefix merge. The instruction's current-progress and next-steps handoff items carry that role.
 - Cancelling on failure means a failed overflow compaction leaves the turn failed, with no automatic fallback. This is intentional and is covered by tests.
 - Deferred: a manual recall benchmark against Pi's default compactor, and tool-result truncation at `tool_result` time (which is cache-neutral because it happens before a result enters any request).
 - The captured request shape is process-local, like the fingerprint capture. A session resumed in a new process replays the prefix but builds the shape from settings until a real turn has sent one request, so the first compaction after a resume can miss if the shape differs from the settings. The status command shows `Replay source: no real request captured yet` for exactly that window.

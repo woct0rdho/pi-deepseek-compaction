@@ -12,7 +12,7 @@ import { createInitialSystemMessage, createModels, createProvider } from "@earen
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { buildSessionProjection, convertToLlm } from "@earendil-works/pi-coding-agent";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { buildInstructionMessage } from "../../src/instruction.ts";
+import { COMPACTION_INSTRUCTION, buildInstructionMessage } from "../../src/instruction.ts";
 import { sliceProjection } from "../../src/prefix.ts";
 import { OUTPUT_CAP_FIELDS, payloadShell, replayableFields } from "../../src/replay.ts";
 import { runSummarizeCall, type CompleteFunction } from "../../src/summarize.ts";
@@ -216,7 +216,10 @@ async function runPairCase(
   assert.deepEqual(capFields, [8192], `${label}: configured output cap in the adapter's field`);
 
   const instruction = summarizeBody.messages.at(-1);
-  assert.match(JSON.stringify(instruction?.content), /compaction engine/, `${label}: instruction last`);
+  assert.ok(
+    JSON.stringify(instruction?.content).includes(JSON.stringify(COMPACTION_INSTRUCTION)),
+    `${label}: instruction last`,
+  );
   assert.equal(summarizeBody.messages.at(-2), summarizeBody.messages.at(-2), `${label}: prefix unchanged`);
 
   const serialized = JSON.stringify(summarizeBody);
@@ -376,7 +379,10 @@ describe("prefix preservation on the wire", () => {
       realBody.messages.slice(0, -1),
       "mid-session: summarize messages reproduce the real prefix byte for byte",
     );
-    assert.match(JSON.stringify(summarizeBody.messages.at(-1)), /compaction engine/);
+    assert.ok(
+      JSON.stringify(summarizeBody.messages.at(-1)).includes(JSON.stringify(COMPACTION_INSTRUCTION)),
+      "mid-session: instruction last",
+    );
     assert.deepEqual(summarizeBody.tools, realBody.tools, "mid-session: tool loadout matches");
     assert.deepEqual(shape(summarizeBody), shape(realBody), "mid-session: request shape matches");
 
