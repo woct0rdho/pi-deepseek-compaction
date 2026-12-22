@@ -42,6 +42,9 @@ export interface SummarizeCall {
   // Non-message fields of the last real request's payload, reapplied on top of
   // the payload the adapter builds so the provider sees the same request shape.
   replay?: ReplayFields;
+  // Optional hook for cooperating extensions (for example pi-read-audio) to
+  // augment the request before it is sent. It may mutate context/options.
+  prepare?: (request: { model: Model<any>; context: Context; options: SimpleStreamOptions }) => Promise<void> | void;
   signal?: AbortSignal;
 }
 
@@ -111,6 +114,9 @@ export async function runSummarizeCall(
     ...(call.signal === undefined ? {} : { signal: call.signal }),
     onPayload: (payload: unknown) => mergeReplayPayload(payload, call.replay, call.maxTokens),
   };
+  if (call.prepare) {
+    await call.prepare({ model: call.model, context: call.context, options });
+  }
   const response = await complete(call.model, call.context, options);
   const summary = validateSummaryResponse(response);
   return { summary, usage: response.usage };

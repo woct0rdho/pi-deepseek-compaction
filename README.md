@@ -8,7 +8,7 @@ A Pi extension that replaces Pi's compaction summary generation with a prefix-pr
 
 ## Install
 
-Requires Pi 1.3 or newer. The extension uses the host's session projection, settings, `context_with_system` and `before_provider_request` hooks, and provider stack, and has no fallback path for older versions.
+Requires Pi 1.11 or newer. The extension uses the host's session projection, settings, `pi.events`, `context_with_system` and `before_provider_request` hooks, and provider stack, and has no fallback path for older versions.
 
 No provider or API is hardcoded. The extension works wherever Pi can make a normal request. It uses the current session model and Pi's model registry (`ctx.modelRegistry.streamSimple()`), so configured providers, OAuth, proxies, and custom base URLs keep working.
 
@@ -74,33 +74,25 @@ The reply is the subset that exists. `pi.events` is fire-and-forget, so the repl
 
 Either extension works alone: this one keeps Pi's unfiltered lists when nothing answers, and `file-list-filter` filters Pi's built-in compactor whether or not this extension is loaded. Branch summaries are not covered by either side, because Pi generates their lists after `session_before_tree` returns.
 
+## Audio integration
+
+When the `pi-read-audio` extension is loaded, this extension uses its `pi.events` service (the same request/reply + announce/discover handshake as `file-list-filter`):
+- Before slicing the projection, it asks `pi-read-audio` to adjust Pi's `event.preparation` for duration-based audio token costs (`firstKeptEntryId`, `messagesToSummarize`, `turnPrefixMessages`, `tokensBefore`, `fileOps`). This works regardless of extension load order.
+- The summarize call gets a `prepare` hook that asks `pi-read-audio` to replay the previous real request's embedded audio snapshots on the summarize prefix (Gemini audio blocks or OpenAI `input_audio` parts), keeping the request byte-identical up to the compaction instruction.
+- Prefix and shadowed-token pricing use `pi-read-audio`'s duration-aware estimate so shrink validation and `/deepseek-compaction` diagnostics include audio tokens.
+
+Without `pi-read-audio` loaded, discovery skips every request with no wait and this extension behaves exactly as before. Audio support requires the latest Pi extension API surface used by both extensions.
+
 ## Testing
 
 ```bash
-npm test          # typecheck, unit tests, wire test, smoke. Offline, no provider calls
-npm run test:e2e  # offline. Real Pi 1.3 against a local mock provider. Needs `pi` on PATH
+npm test                    # typecheck, unit tests, wire test, smoke. Offline, no provider calls
+npm run test:e2e            # offline. Real Pi 1.3 against a local mock provider. Needs `pi` on PATH
 npm run test:e2e:filelists  # offline. Real Pi against a mock provider. Needs `pi` on PATH
                             # and the file-list-filter extension (skipped when absent)
-npm run test:live # opt-in. Requires PI_DEEPSEEK_COMPACTION_LIVE=1 and a DeepSeek key
+npm run test:live           # opt-in. Requires PI_DEEPSEEK_COMPACTION_LIVE=1 and a DeepSeek key
 ```
 
 The default run is entirely offline. The wire test drives pi-ai's real `openai-completions` provider against a local mock endpoint and asserts that the summarize request's leading messages, tool loadout, and full request shape are byte-identical to a real request, including a transcript with a prompt section patch, a mid-session tool loadout change, and context edits that omit a failed attempt, plus the two tool-choice cases (a neutral one replayed verbatim, a forced one dropped).
 
 The end-to-end check spawns Pi itself against the same kind of mock, forces a compaction, and diffs the captured request bodies, which also proves the host wiring (`context_with_system`, `before_provider_request`, `pi.getSettings()`, `buildSessionProjection`, `streamSimple`). The live test sends roughly a thousand tokens to a real endpoint, is never part of `npm test`, and is never wired into CI.
-
-## Repository layout
-
-| File | Purpose |
-| --- | --- |
-| `src/index.ts` | Hook wiring, request capture, the compaction handler, the status command |
-| `src/config.ts` | Tolerant config file and environment resolution |
-| `src/settings.ts` | Pi's own settings via `pi.getSettings()`, used by the status command |
-| `src/prefix.ts` | Session-projection slicing, pricing, fingerprints |
-| `src/instruction.ts` | The compaction instruction and Pi's framing text |
-| `src/resolve.ts` | Model, thinking level, and output-cap resolution |
-| `src/summarize.ts` | The provider call and response validation |
-| `src/fileops.ts` | Cumulative file lists and Pi's block formatting |
-| `src/existing.ts` | Client of the `file-list-filter` service (drop missing paths) |
-| `src/capture.ts` | Per-session request fingerprints |
-| `src/status.ts` | Rolling statistics and status report text |
-| `scripts/pi-prefix-check.mjs` | `npm run test:e2e`: offline end-to-end prefix check through real Pi |

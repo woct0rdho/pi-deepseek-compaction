@@ -205,6 +205,45 @@ describe("runSummarizeCall", () => {
     assert.equal("reasoning" in (calls[0] ?? {}), false);
   });
 
+  it("invokes prepare before sending and lets it modify context and options", async () => {
+    let seenContext: unknown;
+    let seenOnPayload: unknown;
+    const preparedContext: any = {
+      messages: [{ role: "user", content: [{ type: "text", text: "hello" }], timestamp: 0 }],
+    };
+    const complete = (async (_model: unknown, context: unknown, options: Record<string, unknown>) => {
+      seenContext = context;
+      seenOnPayload = options.onPayload;
+      return assistant({});
+    }) as unknown as CompleteFunction;
+    await runSummarizeCall(
+      {
+        model,
+        context: preparedContext,
+        maxTokens: 100,
+        reasoning: undefined,
+        cacheRetention: "none",
+        sessionId: "session-1",
+        prepare: ({ context, options }) => {
+          (context.messages as any[]).push({ role: "user", content: [{ type: "text", text: "AUDIO" }], timestamp: 1 });
+          const previous = options.onPayload;
+          options.onPayload = async (payload: unknown) => {
+            const base = previous ? await previous(payload, model) : payload;
+            return { ...(base as object), prepared: true };
+          };
+        },
+      },
+      complete,
+    );
+    assert.equal(seenContext, preparedContext);
+    assert.equal((seenContext as any).messages.length, 2);
+    assert.equal(typeof seenOnPayload, "function");
+    const built = { messages: ["ours"], max_tokens: 8 };
+    const result = await (seenOnPayload as (payload: unknown) => Promise<Record<string, unknown>>)(built);
+    assert.equal(result.prepared, true);
+    assert.deepEqual(result.messages, ["ours"]);
+  });
+
   it("propagates a rejected provider call", async () => {
     const complete = (async () => {
       throw new Error("network down");

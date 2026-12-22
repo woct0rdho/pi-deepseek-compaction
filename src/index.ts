@@ -9,6 +9,7 @@
 // built-in compactor is never invoked.
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { AudioServiceClient } from "./audio.ts";
 import { RequestCaptureStore } from "./capture.ts";
 import { loadConfig } from "./config.ts";
 import { ExistingPathsClient } from "./existing.ts";
@@ -69,8 +70,10 @@ function safeNotify(ctx: ExtensionContext, text: string, level: "info" | "warnin
 export default function piDeepseekCompaction(pi: ExtensionAPI, options: PrefixCompactionOptions = {}): void {
   const captures = new RequestCaptureStore();
   const fileFilter = new ExistingPathsClient();
-  // Subscribe before the first compaction so a filter loaded earlier is heard.
+  const audioService = new AudioServiceClient();
+  // Subscribe before the first compaction so services loaded earlier are heard.
   fileFilter.watch(pi.events);
+  audioService.watch(pi.events);
   const failures = new Map<string, FailureRecord>();
   const reportedProblems = new Set<string>();
 
@@ -140,18 +143,42 @@ export default function piDeepseekCompaction(pi: ExtensionAPI, options: PrefixCo
         model.maxTokens,
       );
 
+      // Let a loaded audio extension adjust Pi's preparation (cut point,
+      // tokensBefore, file operations) before we slice the projection. This runs
+      // regardless of extension load order. Pi's default session_before_compact
+      // handler ordering is otherwise first-writer-wins for custom compactors.
+      await audioService.prepareCompaction(
+        pi.events,
+        {
+          preparation: event.preparation,
+          branchEntries: event.branchEntries,
+          model: sessionModel ?? model,
+        },
+        { signal: event.signal },
+      );
+
       const slice = sliceProjection(
         ctx.sessionManager.buildSessionProjection(),
         event.preparation.firstKeptEntryId,
       );
-      const prefixTokens = priceMessages(slice.messages);
-      const shadowedTokens = priceMessages(slice.summarized);
+      const audioPricingModel = sessionModel ?? model;
+      const estimateMessages = async (messages: readonly unknown[]): Promise<number> => {
+        const tokens = await audioService.estimateMessages(
+          pi.events,
+          { model: audioPricingModel, messages },
+          { signal: event.signal },
+        );
+        return tokens ?? priceMessages(messages as any);
+      };
+      let prefixTokens = await estimateMessages(slice.messages);
+      const shadowedTokens = await estimateMessages(slice.summarized);
       const captured = captures.get(id);
-      const sharedPrefixMessages = sharedPrefixMessageCount(
+      let sharedPrefixMessages = sharedPrefixMessageCount(
         captured?.messageHashes,
         fingerprintMessages(slice.messages),
       );
-      const sharedPrefixTokens = priceMessages(slice.messages.slice(0, sharedPrefixMessages));
+      let sharedPrefixTokens = await estimateMessages(slice.messages.slice(0, sharedPrefixMessages));
+      let preparedPrefixMessages: readonly unknown[] | undefined;
       // Replay the request shape the provider cached. Rebuilding thinking mode,
       // tool choice, or tool schemas from settings is what turned previously
       // served prefixes into full-price misses.
@@ -176,6 +203,7 @@ export default function piDeepseekCompaction(pi: ExtensionAPI, options: PrefixCo
       const hostComplete: CompleteFunction = (callModel, callContext, callOptions) =>
         ctx.modelRegistry.streamSimple(callModel, callContext, callOptions).result();
 
+      let audioPrepared = false;
       const outcome = await runSummarizeCall(
         {
           model,
@@ -188,10 +216,34 @@ export default function piDeepseekCompaction(pi: ExtensionAPI, options: PrefixCo
             config.compaction.cacheRetention === "inherit" ? undefined : config.compaction.cacheRetention,
           sessionId: id,
           ...(replay === undefined ? {} : { replay }),
+          prepare: async ({ model: callModel, context, options: requestOptions }) => {
+            audioPrepared = await audioService.prepareRequest(
+              pi.events,
+              {
+                model: callModel,
+                context,
+                options: requestOptions,
+                sessionId: id,
+                cwd: ctx.cwd,
+              },
+              { signal: event.signal },
+            );
+            if (audioPrepared) {
+              preparedPrefixMessages = context.messages.slice(0, Math.max(0, context.messages.length - 1));
+            }
+          },
           signal: event.signal,
         },
         options.complete ?? hostComplete,
       );
+      if (audioPrepared && preparedPrefixMessages) {
+        prefixTokens = await estimateMessages(preparedPrefixMessages);
+        sharedPrefixMessages = sharedPrefixMessageCount(
+          captured?.messageHashes,
+          fingerprintMessages(preparedPrefixMessages as any),
+        );
+        sharedPrefixTokens = await estimateMessages(preparedPrefixMessages.slice(0, sharedPrefixMessages));
+      }
       const { summaryTokens } = assertSummaryShrinks(outcome.summary, shadowedTokens);
 
       const ops = createFileOps();
